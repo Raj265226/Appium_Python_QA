@@ -1,0 +1,560 @@
+Q1.Architecture of the Regression-Suite.What design pattern it does?
+A.The framework follows multi-layered architecture.
+1.POM - Each screen has its own page class.Example like LoginPage,CartPage and each has its own python class.
+    All locators and actions are kept in the corresponding page class. So, if UI changes we need to update the page 
+    class instead of changing the scripts
+2.Page Factory Pattern - We use it to centrally manage all page objects. Instead of creating page objects like Loginpage(driver) 
+    in every test, we access through @property methods. This automatically returns the  required page object. we also use 
+    @cached_property for some objects. The first time a page object is accessed, its created and stored in memory. 
+    On subsequent calls, the same object is reused instead of creating new one.
+3.Workflow/Facade Layer - This layer combines multiple page actions into one business action. For example, signing-in involve 
+    3 steps. Instead writing 3 steps in every test,we simply call one method like sign_in(). this makes test case shorter
+4.Base page inheritance - AppMobilePage extends BaseMobilePage from qe-python-automation-common which is a shared library. 
+    It also adds is_visible_quiet() and wait_first_visible(). is_visible_quiet() checks element is visible or not. instead of 
+    throwing exception it returns True or False. wait_first_visible() waits until an expected element becomes visible in the screen.
+5.Separation of concerns - test- contains on test logic where app- contains all framework code, config - contains env yaml files.
+
+Q1.1.Describe overall architecture of the framework
+A.The framework follows a layered architecture to improve maintainability and scalability. At the bottom we have the driver layer that manages Appium sessions.
+ Above that are Page Objects, which contain locators and page-specific actions. On top of the page layer, we have workflows that combine multiple page actions
+ into business flows such as login, search, add-to-cart, or checkout. Finally, tests focus only on validations and business logic. In this project, Page Object
+ Model, Page Factory, and Workflow layers are used heavily. The major advantage is that when the UI changes, we update the page classes instead of changing
+ multiple tests.
+
+Q2.Why MobilePageFactory is used instead of instantiating page objects directly in tests?
+A.Centralised driver management - Once the Appium Webdriver is injected into MobilePageFactory then all the pages, shared the same 
+        driver instance without re-injecting per tests
+  Lazy initialisation - Each page is @property, so, page object is created when accessed
+  Single source of truth - If page class changes then only factory needs to update
+  Platform-awareness - It means framework can easily identify which platform its running. As per that we execute the proper code 
+        or locators without changing the test scripts.
+  Testibility - Mocking a single factory object in unit tests is better than multiple instantiations.
+
+Q2.1.Why we use Page Factory?
+A.Page Factory centralizes page object creation and management. Instead of creating every page object manually in each test, the driver is injected once
+ and all page objects are accessed from a single place. This reduces duplication, improves maintainability, and allows lazy initialization. In this
+  framework it also helps identify whether execution is on Android or iOS without exposing driver details to tests.
+
+Q3.Why does AppMobilePage extends the baseclass and also why local base class needed?
+A.AppMobilePage inherits from BaseMobilePage (qe-python-automation-common). Reasons for local extension -
+iOS XCUITest sessions don't expose a 'desired' key in driver.caps; the upstream __init__ raised KeyError on iOS. 
+    AppMobilePage overrides __init__ and reads platformName from driver.capabilities (W3C Standard).
+Added is_visible_quiet - It checks whether an element is visible without throwing an exception if the element is not present.
+    It simply returns True or False.example - if popup appears then click on allow or else continue with the execution
+Added wait_first_visible - Instead of waiting one specific element, it waits for whichever expected element become visible first
+Design principle - when shared library gains these helpers. AppMobilePage becomes no-op subclass without changing any test or
+     page code.
+
+Q4.Purpose of Workflow layer and differ from page methods?
+A.Check Q1 and Benefits over page methods -
+    DRY pre-condition - multiple test files reuse same precondition function
+    Readable test - test body reads like a user journey not like a list/swipe calls
+    Single fix point - If checkout pre-condition changes then only workflow function is updated
+
+Q4.1.Difference between Page Objects and Workflows?
+A.I usually explain this as atomic actions versus business actions. Page Objects contain low-level UI interactions such as clicking buttons,
+ entering text, or validating screens. Workflows combine those actions into reusable business journeys like sign-in, search product, or complete
+  checkout. This makes test cases more readable and easier to maintain
+
+Q5.How environment specific config managed across D1,Q1,UAT?
+A.YAML config files in config/ store env-specific values like base-Url , API hosts, SKU ID
+Loading mechanism - The -env CLI option is read in conftest.py via reqest.config.getoption('--env')
+PropertyLoader.load(path) parse the YAML and catches all values at session scope
+Tests/Pages access values via PropertyLoader.get(--base_url) -- no hard coded URL in test code.
+
+Q6.How framework handles cross-platform diff in locators and capabilities
+A.Platform detection - AppMobilePage._resolve_platform name  read driver.capabilities['platformName'] after login 
+    MobilePageFactory.is_ios/is_android provided boolean flags
+  iOS-specific capability injection - conftest.py monkey-patches BSMobileClient.start to inject autoAcceptAlerts, 
+    autodisMissAlerts and browserstack.local ONLY for iOS session, because XCUITestOptions.load_capabilities is patched 
+    temporarily and restored via try/finally
+  Locator Strategy - Page classes use platform conditional locator selection where IDs differ between Android and iOS.
+  pytest.marks - Tests are decorated with @pytest.mark.android/ios, allowing selective execution per platform
+
+Q7.Explain conftest.py and how mb_pages fixture is composed?
+A.conftest.py is used to define session-scoped and functional-scope fixtures
+  load_env (scope='session',autouse=True): Loads the env YAML once the whole run
+  mb_pages(scope='function'): it wraps bs_mobile_client_fixtures from qe-python-automation-core. Creates 
+    MobilePageFactory(driver) and yields it.In tearDown block . captures test result via pytest_runtest_makereport 
+    hook to mark the BS Session PASSED/FAILED
+  pages (UI) and api_services follow the same pattern for their respective client
+  Key_design : mb_pages is function-scoped so each test gets fresh factory bound to fresh browserstack session. The autouse 
+    session fixture guarantees env config is loaded before any test runs.
+
+Q8.What is pytest_runtest_makereport?
+A.It calls after each test phase (setup/call/teardown)
+  In conftest.py its implemented with @pytest_hookimpl(tryFirst=True,hookwrapper=True) to:
+   capture the test outcome using outcome.get_results()
+   Attach it to test item via setattr(item,'rep_call',rep)
+   mb_pages fixture reads request.node.rep_call.passed in tearDown to report the correct Passed/FAILED status back to browserstack
+   without this hook browserstack status will be 'failed' on any exception with no distinction between setup and assertion failures
+
+Q9.How pytest-xdist parallel execution work in this framework?
+A.pytest-xdist distributes tests across N worker processes.
+  Framework precaution -
+  filelock is used to prevent concurrent writes to shared files (eg. test reports , Value cache)
+  Vaultconnector is decorated with @lru_cache(maxsize=1). so each xdist Worker authenticates only once to Azure Key Vault
+  Browserstack parallel per platform - 5 in browserstack.yml matches with xdist count.
+  Each test gets its own browserstack thats why workers never share a driver
+  pytest-rerunfailures retries flaky tests without manual intervention
+  Worker count should not exceed Browserstack's plan's parallel session limit
+
+Q10.How timeouts dataclass designed and what APP_MOBILE_TIMEOUT_MULTIPLIER solve?
+A.Timeout is a frozen/immutable dataclass 
+  Structure - 
+    Named constants - INSTANTS(4s),SHORT(8s),DEFAULT(15s),LONG(45s),very_long(80s)
+    Domain-specific - LOGIN_PAGE_READY(4s), PLP_RENDER(140s), ORDER_CONFIRMATION (80s)
+
+  APP_MOBILE_TIMEOUT_MULTIPLIER - 
+    Applied via_scale() at import time. eg - multiplier=2.0 doubles all timeouts
+    Solves- In CI env, browserstack sessions can be throttled. instead hard-coding longer timeout exceptions per env, the multiplier
+      scales all timeouts uniformly without any code changes
+
+Q11.Explain pytest.marks?
+A.@pytest.mark.mobile - all mobile tests 
+  @pytest.mark.android / ios - platform specific
+  @pytest.mark.smoke - critical path; run on every build
+  @pytest.mark.regression - Full suite; run pre-release pipiline
+  @pytest.mark.xfail(reason=...) - make a test as expected to fail 
+  CLI Usage -  
+    pytest -m 'smoke and android' - runs only android smoke test
+    pytest -m 'regression and not xfail' - skips known failing tests.
+
+Q12.How does the framework uses dataclasses for test-data?
+A.Frozen dataclasses model structured test data -
+  TestUser(email,password_secret) - password_secret is the Azure Key Vault secret NAME, not the value. Calling password() fetches from Vault
+  CheckoutData contains nested Address,Contact,Card details dataclasses - all frozen to avoid accidentally mutated mid-test 
+  generate_checkout_data() returns CheckoutData with a randomised address/names/phones, preventing false passes due to cached order-history data 
+  StrEnum for UserRole(GUEST, NC, NON_NC) - provides IDE autocomplete and avoids magic string 
+
+Q13.Diff between list,tuple,set and dict in python?
+A.List - Ordered,mutable,allows duplicate. Ex- use for sequences
+  Tuple - Ordered,immutable,allows duplicate. Ex - use for fixed data 
+  Set - Unordered,mutable,No duplicate. Ex - Use for membership test
+  dict - use key-value pair,Ordered,mutable. Ex- use for structure data
+  Framework relevance - 
+    Locators are tuples - AppiumBy.ACCESSIBILITY_ID,'login' - Immutable by design
+    Capabilities are dicts - caps = {**caps,'autoAcceptAlerts',True}
+    @lru_cache uses hashable arguments (tuples/strings) - lists cant be cached  
+    [lru_cache (Least Recently Used) stores the result of a func so that if the same fuc called again with same args, python returns the cached result] 
+
+Q14.Decorator - Decorator is a function that modifies another function’s behavior without changing its code.
+A.   Ex - def logger(func):
+            def wrapper():                  @logger
+            print('xyz')                    def login():
+            func()                              print('abc')                
+        return wrapper                      login()                     o/p->   xyz abc
+    Framework usage - 
+        @pytest.fixture - makes func as a pytest fixture (setup/teardown)
+        @pytest.mark.smoke/android - Attaches metadata marks to tests 
+        @pytest_hookimpl(tryFirst=True, hookwrapper=True) - Customises pytest hook execution orders
+        @lru_cache(maxsize=1) - Caches func return value, used for Vaultconnector singleton.
+
+Q15.*args and **kwargs -
+A.Many positional arguments - we define it using *args. args will use as tuples, containing all the positional arguments passed to the function
+ Keyword arguments - using **kwargs syntax we can pass an arbitary number of keyword arguments to a function
+ Framework relevance - 
+    Capability merging - caps = {**caps, 'autoAcceptAlerts:True'} -- ** unpacks dict
+    Monkey-patching in conftest - _bs_start_with_alert_caps(self,*args,**kwargs) wraps original method 
+    Page helper method pass **kwargs down to base class wait methods for flexible timeout
+
+Q16.Context manager and how it works - 
+    It manages setup and teardown using __enter and __exit methods 
+    Ex - pytest fixtures  with 'yield' acts as context manager. 
+         filelock.FileLock('report.lock) - manages concurrent file writes in xdist parallel execution
+         contextlib.suppress(TimeoutException) - ignores exception
+
+Q17.OOP with automation example 
+A.Object-oriented programming organises code into classes with attributes and methods 
+    Inheritance - Child class inherits from parent class -> MobilePage reuses wait_until_visible from BaseMobilePage and overrides __init__
+    Encapsulation - Hide internal details, exposes a clean API. MobilePageFactory._driver is a private attribute. always call them using mb_page.login_page etc 
+    Polymorphism - Same interface different behaviour. Both loginPage,CartPage implement is_<page>_displayed(). but workflow call them through mb_pages interface 
+    Abstraction - It's the process of hiding implementation details and exposing only the essential features of an object. You use steering, brake, accelerator
+    but don't know the engine internal mechanism. It's abstraction. BaseMobilePage hides Appium/Selenium details; page objects expose business action 
+
+Q18.Diff between == and 'is' in python  
+A.'==' checks value equality, whether 2 objects have same content
+  'is' check Identity, whether 2 variables point to same object of the memory 
+   a=[1,2] b=[1,2]          a==b -> True        a is b -> False 
+   Automation relevance - 
+    Use 'is_None' / 'is not None' - PEP8
+    Frozen classes - Test('a@b','secret') == Test('a@b','secret') is True but they are diff objects unless cached
+    is with singleton - platform == 'ios' (string value check)
+
+Q19.List comprehensions and generator expression -
+A.  List comprehension creates a full list in memory immediately. ex - [x**2 for x in range(10)]. When you need full result at once 
+    Generator expression yields items lazily one at a time, memory-efficient. ex-{x**2 for x in range(10)}. It uses in Large datasets, file lines,streaming results
+
+Q20.Exception handling 
+A.Its a mechanism in python to handle runtime errors without stopping the execution.
+    Try - Something that might cause an exception, If an exception occurs within this block, Python looks for an
+    appropriate except block to handle it.
+    Except - Do this if there is an exception, The except block is used to handle specific exceptions that occur
+    within the try block.
+    Else - Do this if there were no exception. The else block is executed if no exceptions are raised in the try block
+    Finally - Do this whatever happens, It is executed after the try and except blocks, even if an exception was raised.
+    Raise - Custom create exception
+    Ex- try:
+         element = wait_until_visible(locator,timeout=5)
+        except TimeoutException:
+         return False
+        else:
+         return True
+        finally:
+         XCUITestOptions.load_capabilities = _org_load  #restore patch
+    Framework use -
+        AppMobilePage.is_visible_quiet catches TimeoutException 
+        conftest.py uses try/finally to restore XCUITestOptions.load_capabilities after iOS patch 
+        test_nc_user_registration_flow.py catches TimeoutException when city suggestion may not appear 
+
+Q21.staticmethod,classmethod,instancemethod
+A.Instance method - It works with object(instance) data. it takes self as a first param and can access instance variable  
+  Class method - It works with class itself rather than specific object. it takes cls as first param and is decorated with @classmethod 
+  Static method - It doesn't use cls or self. It's an independent utility method that belongs to the class.Its decorated with @staticmethod 
+
+Q22.Type hinting in python and why does this framework enforce it 
+A.Its a feature that allows us to specify the expected data type of variables, func params and return values 
+    def add(a,b):           def add(a:int, b:int) -> int:
+        return a+b              return a+b 
+  Framework enforcement - 
+    mypy==1.10.0 runs in CI as a pre-commit hook
+
+Q23.What is Appium and how it communicate with real device or emulator?
+A.It's an open-source tool for automating mobile applications.It's designed to test the user interfaces of native, mobile web, and hybrid applications.
+ The framework is versatile and can run tests on both iOS and Android platforms as well as on Windows.
+ communication flow - 
+    Test scripts -> Appium Server (HTTP/JSON Wire Protocol) -> UIAutomator2 (Android) / XCUITest (iOS)
+    Android - Uses UIAutomator2 driver. the bootstrap APK is installed on the device, commands are relayed via ADB 
+    iOS - Uses XCUITest driver.Appium communicates with WebDriverAgent installed on the device via Apple's XCUITest framework.
+    Browserstack automate - Hosts real device in cloud.
+
+Q23.1.Explain JSON Wire Protocol and W3C WebDriver
+A.JSON Wire protocol is defined how automation commands were transferred between clients and automation server.
+  Later W3C WebDriver protocol became the industry standard. Modern selenium 4 and Appium 2 use W3C WebDriver because it provides consistent 
+  behaviour across browsers and mobile platforms. Every automation action is converted into an HTTP request with a JSON payload.
+
+Q24.What Appium capabilities are critical for the framework and how they are set
+A.Capabilities are set in browserstack.yml and supplemented in conftest.py
+  From browserstack.yml -
+    deviceName,osVersion,platformName       appium:autoGrantPermissions:true        parallelsPerPlatform:5 
+  iOS-specific -
+    autoAcceptAlerts:'true'   autodisMissAlerts:'false'  browserstack.local:'true'   browserstack.localIdentifier:from env var BROWSERSTACK_LOCAL_IDENTIFIER
+
+Q25.How does the framework handles system permission dialogs in iOS/Android
+A.Android - appium:autoGrantPermissions:true
+  iOS - autoAcceptAlerts:'true'
+
+Q26.Explain diff element locator strategies used in Appium 
+A.accessibility_id - Preferred for cross-platform
+  xpath - Flexible but slow, used for large DOM treees
+  id (resource-id for android) - Fast but not for cross-platform 
+  class_name - Broad; use for generic element 
+  android_uiautomator - android specific
+  ios_predicte_string - iOS specific
+  I always prefer stable and fast locators. accessibility_id is my first choice because it's usually used in cross-platform. If it's not 
+  available then use Id locators.xpath is my last choice as its slower and more vulnerable to UI changes.
+
+Q27.Implicit and Explicit in Appium and how to handle it 
+A.Implicit wait - global timeout set on the driver. 
+  Explicit wait - WebDriverWait with ExpectedConditions
+  I prefer explicit wait because they provide better control and avoid unnecessary delays.Mixing of both waits need to be avoided to cause 
+   unpredictable wait behaviour
+  Framework use - 
+    BaseMobilePage.wait_until_visible(locator,timeout) - wraps WebDriverWait
+    AppMobilePage.is_visible_quiet - use wait_until_visible internally but catches TimeoutException
+
+Q28.How to swipe/scroll in Appium
+A.  from selenium.webdriver.common.actions.pointer_input import PointerInput
+    from selenium.webdriver.common.actions.action_builder import ActionBuilder
+    from selenium.webdriver.common.actions import interaction
+    finger = PointerInput(interaction.POINTER_TOUCH, "finger")
+    actions = ActionBuilder(driver, mouse=finger)
+    actions.pointer_action.move_to_location(500, 1500)
+    actions.pointer_action.pointer_down()
+    actions.pointer_action.move_to_location(500, 500)
+    actions.pointer_action.release()
+    actions.perform()
+ Framework - AppMobilePage imports ActionBuilder and PointerInput, confirming W3C Actions are used.
+
+Q29.Appium project setup pre-requisites
+A. Node.js (Appium 2.x is an npm pkg)       Driver (UIAutomator2 for Android / XCUITest for iOS)
+   Android SDK+ADB  /  Xcode+Simulator      Python (pip-install Appium-Python-Client)           Real device - Enable usb debugging / trust the computer
+
+Q30.Diff between Native app , Hybrid app and Mobile web testing in appium
+A.Native Apps - Its developed in a mobile OS, such as Android using java/kotlin or iOS using swift/Objective-c.
+  Mobile Web Apps - A mobile app is simply a website opened in a mobile browser such as chrome on android or safari on iPhone. its not installed on device
+  Hybrid Apps - Its a combination of a Native app and Web content. the application is installed like a native app but some screens are developed using 
+                  web Technologies such as HTML,CSS and JS inside a WebView 
+
+Q31.ADB and how its used?
+A.Android Debug Bridge. It's a command-line tool that communicates between a computer and an Android device or emulator
+  Common commands - adb devices (Connected devices) -> adb install.apk -> adb shell pm list packages (List installed apps) -> adb logcat (stream device logs)
+
+Q32.How to inspect UI elements of a mobile app to build locators?
+A.Appium inspector (GUI Tool) - Connect to Appium server -> launch app -> shows element tree 
+  Provides accessibility_id,xpath,resource_id for each element
+  Android - Android Studio Layout Inspector
+  iOS - Xcode Accessibility Inspector
+  driver.page_source - returns XML dump of current screen at runtime 
+
+Q33.When element is not immediately visible 
+A.#Scroll and find element with the text "Tabs"
+    driver.find_element(AppiumBy.ANDROID_UIAUTOMATOR,
+    'new UiScrollable(new UiSelector().scrollable(true).instance(0))
+    .scrollIntoView(new UiSelector().text("Tabs").instance(0))').click()
+  #Scroll in android 
+    driver.execute_script('mobile:scrollGesture',{'left':100,'top':100,'width':200,'height':800,'direction':'down','percent':3.0})
+  #Scroll in iOS 
+    driver.execute_script('mobile:scroll',{'direction':'down','predicateString':'label=="Add to cart"'})
+
+Q34.WDA and why its important
+A.WebDriverAgent, its an open-source iOS testing framework developed by Facebook, now maintained by Appium
+ Why ?
+    Without WDA, Appium can't drive iOS apps 
+    WDA must be signed with Apple developer certificate for real users 
+    Common iOS issues are ofter WDA setup problems
+
+Q35.How to handle dropdown,picker and date selector?
+A.Android - Tap the spinner element -> list appears -> find option
+    driver.find_element(By.XPATH,'//android.widget.Spinner').click()
+    driver.find_element(By.XPATH,'//android.widget.TextView[@text="{option}"]').click()
+  iOS - UIPickerView
+    driver.execute_script('mobile:selectPickerWheelValue',{'element':'picker_el.id','order':'next'},'offset':0.15)
+
+Q36.POM in mobile automation
+A.A design patttern where each app screen is represented in a class 
+  Sturcture - Locators - defined class attributes ,Actions - methods to interact with screen, Tests - Call page methods
+  Benefits - Maintainability - If locator changes then we need to update in one place , Reusability - Multiple tests share the same page methods ,
+             Readability - Test code reads like behaviour , Separation of concerns - Test logic != UI interaction logic
+
+Q37.How browserstack integrated with this framework and what does parallelsPerPlatform control
+A.Integration -
+    Browserstack SDK for pytest reads browserstack.yml at session start 
+    The BSMobileClient wraps the Appium RemoteWebDriver connection to Browserstack Automate 
+    Capabilities are declared in browserstack.yml under platforms
+  parallelsPerPlatform -
+    For each platform entry, 5 parallel sessions are spawned
+    Combined with pytest-xdist -n 5, test distribution matches BS session count 
+    Each worker gets its own BS session 
+  Build reporting -
+    projectName,buildName, buildIdentifier in browserstack.yml organise results
+    The makereport hook ensures each test's PASSED/FAILED status is reported to BS dashboard
+
+Q38.How does the framework securely manage test credentials? How Azure Key Vault used?
+A.Password management -
+    Its never stored in source code files 
+    TestUser stores password_secret
+    Calling user.password() invokes VaultConnector.get_secret(name) with authenticates to Azure Key using Managed identity 
+  Performance optimisation - 
+     @lru_cache(maxsize=1) on _vault() means each xdist worker creates exactly ONE VaultConnector 
+     TestUser is frozen dataclass 
+  OWASP alignment -
+    No hardcoded secrets
+    Secret stored in a managed vault.
+
+Q39.purpose of browserstack.yml settings: debug, networkLogs, consoleLogs 
+A.debug:false - disables automatic screenshots for every appium command 
+  networkLogs:false - disables HAR log capture.
+  consoleLogs:errors - captures only browser/app console errors.
+
+Q36.Dependencies and role of uv 
+A.Appium-Python-Client , pytest , allure-pytest , allure-xdist , pytest-rerunfailures 
+  qe-python-automation-core , qe-python-automation-common , qe-python-automation-integration 
+  black, ruff, mypy, pytest-html, pre-commit 
+  uv (Astral) as package manager -
+    Faster than pip:resolves Dependencies with a lock file 
+    Index-Strategy:unsafe-first-match allows resolution across Client Azure Artifacts feed
+    extra-index-url points to Client's Artifacts private feed for internal packages
+
+Q37.how to check code quality 
+A.black: code formatter     ruff:Linter + formatter     mypy:Static type checking enforced with strict mode        pre-commit:blocking bad code from entering
+
+Q38.Test suite command 
+A.pytest tests/app/mobile/ -m 'smoke and android' -env uat -n 5   #Run android somke tests on UAT 
+  pytest tests/app/mobile/ -m 'regression and ios' -env Q3 uat -n 5 -reruns 2  #Run full regression on Q3 for ios  
+  pytest tests/app/mobile/test_checkout.py -env uat   #Run single test for allure report 
+
+Q39.How to handle flaky test? 
+A.pytest-rerunfailures:Auto-retries flaky tests N times before marking as failed 
+  @pytest.mark.xfail: Tag known-broken tests as expected failures.So,CI is not blocked
+  is_visible_quiet: Prevents false failures from optional elements (popups,banner)
+  Timeout multiplier: Scale waits for slow environments without code changes 
+  Browserstack session videos: Replay exact failure for RCA 
+  Quarantine flaky test to separate mark (pytest.mark.flaky) and run them in a Dedicated pipeline
+  Auto-open bug if it fails > 3 out of 5 
+  Investigate RC - network error , rare conditions, element stale references, incorrect wait strategies
+
+Q40.Structure test suite 
+A. Page object per screen , Workflow composition , One assertion focus per test , Naming convention , Test data isolation , CI pipeline separation 
+
+Q41.Improve test visibility 
+A.Browserstack dashboard: session video, device logs, networkLogs, Appium logs 
+  allure-pytest: Generate structured reports 
+  pytest-html:Lightweight HTML report for quick review
+  generate_test_report.py:Custom script in root 
+  PASSED/FAILED status reported back to Browserstack via makereport hook 
+
+Q42.Test Automation Pyramid
+A.Mike Cohn defines 3 layers -
+    Unit Tests (Base-most tests,fastest,cheapest)          Integration / API Tests(middle)         UI/E2E Tests(Top-fewest,slowest,most expensive)
+
+Q43.diff between functional,regression,smoke,sanity testing 
+A.Functional - One ensures the function works properly
+  Regression - It's to check any changes like bug fix or changes in the application not affecting the unchanged part
+  Smoke - It's a subset of acceptance test. It's done to check critical functionalities only, but nothing in depth
+  Sanity - It's a subset of regression test. It's done when we don't have much time to test. It's to check new functionalities is not affecting any
+           previous functionalities.
+
+Q44.What challenges you faced in mobile automation
+A.In mobile automation, I've faced several challenges across applications and environments.
+The first challenge is device fragmentation. Unlike web automation, mobile testing needs to support multiple screen sizes, OS versions, manufacturers,
+ and resolutions. A flow working on one Android version might behave differently on another device.
+The second challenge is synchronization issues. Mobile apps contain animations, API calls, loading indicators, and background processes, which can make
+ element timing unpredictable.
+Another common challenge is system popups and permissions, such as location, camera, notifications, and biometrics. These often behave differently
+ between Android and iOS.
+I've also encountered locator stability issues, especially when developers change resource IDs or accessibility identifiers frequently.
+For hybrid applications, context switching between Native and WebView creates additional complexity.
+To overcome these challenges, I focus on stable locator strategies, explicit waits, reusable framework utilities, close collaboration with developers,
+ and execution across real devices in BrowserStack.
+
+Q45.TDD vs BDD - 
+A.TDD - 
+    Write the test First, then write the code to make it pass 
+    Focused on developers unit tests, technical languages 
+  BDD - 
+    Test written in Given/When/Then gherkin language
+    pytest-bdd is included in Dependencies. The bdd_example folder shows the feature file + step_def pattern 
+
+Q46.test fixture and diff between setup/teardown 
+A.setUp() runs for each test and tearDown() run after each test 
+  Class level - setUpClass()/tearDownClass()
+  pytest.fixture -
+    A func decorated with @pytest.fixture 
+    Injected into tests by NAME
+    Yield based - code before yield=setup,code after yield = tearDown
+    Composable - fixtures depends on another fixtures 
+
+Q47.Best practices for writing maintainable automation test scripts 
+A.POM , One assertion per test , No hardcoded data , DRY , No hardcoded waits , Version control , Review and refactor , Logging and reporting 
+
+Q48.Soft assertion and why its used?
+A.records the failure but continues the execution. All failures are collected and reported together at the end 
+Why? 
+Checkout has many steps, hard assert on checkout page visible would skip the rest, soft assert allows the test to continue and report ALL failures in one run
+Reduces re-run cost which exposes multiple bugs per execution instead of one at a time 
+
+Q49.Appium 1.x vs 2.x 
+A.The biggest change in Appium 2.x is its plugin-based architecture where drivers are installed separately. It also fully embraces the W3C WebDriver 
+  standard and replaces older approaches like W3C Actions. Appium 2.x is more modular,modern and aligned with selenium 4 standards.
+
+Q50.How do you support both Android and iOS in the same framework 
+A.Keep the test layer platform-independent and handle differences through platform-specific locators and utilities. The framework detects the platform 
+  and selects the appropriate locators. This allows the same business test flow to run both Android and iOS with minimal duplication
+
+Q51.What metrices do you track for automation health?
+A.I track automation coverage, pass/fail, flaky test percentage, execution duration, defect detection rate, defect leakage. A stable automation suite 
+  is more valuable than a large but unreliable suite.
+
+Q52.How will you reduce 4 hrs execution into 1 hr 
+A.Will analyze execution bottlenecks, increase parallel execution. Optimize test data setup, eliminate duplicate coverage and optimized device coverage
+  
+Q53.How you decide what should be automated 
+A.I follow test automation pyramid. Unit and API-level validations are preferred because they are faster and more stable. UI automation is reserved for 
+  business-critical workflows, high-risks areas and repeatative regression scenarios
+
+Q54.Selenium vs Appium 
+A.Selenium communicates with browser drivers such as ChromeDriver. Appium uses an Appium server that forwards commands to UIAutomator2 and XCUITest.
+  both rely on WebDriver Protocol
+
+Q55.Review automation code as a Lead 
+A.I review maintainability, Reusability, locator quality, wait implementation, design patterns, error handling, reporting , logging, and coding standards
+  
+Q56.How will you handle a release where automation shows 50 failures
+A.I will categorize failures into application issues, automation issues and environment issues. Then I would assess business impact and communicate 
+  release risk to stakeholders. A lead should focus on risk assessment rather than just reporting failure counts. 
+
+Q57.Parallel Execution Strategy
+A.Parallel execution is essential for reducing regression cycle time. Each test must use a dedicated driver session and should never share state with
+  other tests. Parallelization can be implemented through pytest-xdist, BrowserStack, Sauce Labs, or private device farms. A lead must balance execution
+   speed with infrastructure limitations, device availability, and test stability.
+
+Q58.Explain Context Switching in Appium
+A.Contexts define what Appium is currently interacting with. In native applications, automation is performed inside the NATIVE_APP context.
+ In hybrid applications, some screens are rendered through a WebView. To interact with those elements, Appium must switch to a WEBVIEW context.
+  Many automation failures occur because tests attempt to locate web elements while remaining in the native context. A lead should always verify
+   available contexts and understand when context switching is required.
+
+Q59.How would you decide whether a feature should be automated?
+A.Features that are stable, repetitive, and executed in every release are the best candidates for automation. On the other hand, features that
+  change frequently or require significant visual validation are usually better suited for manual testing.
+
+Q60.If automation coverage is only 40% and release timelines are tight, how would you prioritize automation?
+A.I would prioritize based on business risk and impact. First, I would automate critical user journeys such as login, checkout, payments, and other
+  smoke or sanity scenarios. Next, I would automate high-frequency regression tests that are executed in every release. Lower-priority or unstable
+  features can continue with manual testing until there's enough time to automate them. My goal is to maximize test coverage where it provides the
+  highest value within the available time.
+
+Q61.How would you design a framework that supports Android, iOS, API, and Web automation together?
+A.I would design a modular framework with reusable components. Common utilities such as logging, reporting, configuration management, data readers,
+  and assertions would be shared across all platforms. Each platform—Android, iOS, Web, and API—would have its own Page Objects or API clients, while
+   using the same framework structure. I would use the Page Object Model for UI automation, separate Workflow layers for business logic, pytest for
+   execution, Allure for reporting, and integrate everything with CI/CD pipelines. This approach improves code reuse, maintainability, and scalability
+
+Q62.How would you automate OTP, biometric authentication, and push notifications?
+A.For OTP, if possible I use backend APIs or test data to retrieve the OTP instead of reading SMS. If SMS verification is mandatory, I use test
+           environments or emulator features that expose the OTP.
+  For biometric authentication, Appium provides commands to simulate fingerprint or Face ID authentication on supported devices and emulators.
+  For push notifications, I trigger the notification through backend APIs or test services, open the notification panel using Appium, and validate
+           that the application responds correctly.
+
+Q63.What quality gates would you enforce before merging automation code?
+A.Before merging, I ensure the code passes linting and code review, all automated tests pass successfully, no flaky tests are introduced, reporting
+ works correctly, CI/CD pipeline execution is successful, coding standards are followed, and the new code does not break the existing regression suite
+
+Q64.How would you identify whether a failure is due to the environment, application, or automation script?
+A.I follow a structured approach. First, I check the execution logs, screenshots, Appium logs, and device logs. If the failure occurs because the
+  Appium server, device, or network is unavailable, it's an environment issue. If the application crashes, shows incorrect behavior, or returns
+   unexpected results, it's an application defect. If the script fails due to incorrect locators, synchronization issues, or automation logic,
+    it's an automation issue. I also rerun the test to confirm whether the failure is reproducible before classifying it
+
+Q65.How would you integrate Appium automation into CI/CD?
+A.I would integrate the Appium framework with a CI/CD tool such as Jenkins, GitLab CI, or Azure DevOps. Whenever code is committed, the pipeline checks
+ out the latest code, installs dependencies, starts the Appium server or connects to BrowserStack, executes smoke or regression tests in parallel,
+  generates Allure or HTML reports, and publishes the results. This enables continuous testing and provides fast feedback to the development team.
+
+Q66.When you refresh a page, the text changes dynamically every time. How do you handle it?
+A.The solution depends on what exactly is changing. First, I identify whether only the text is changing or whether the element itself is changing.
+  If the text is dynamic but follows a pattern, I avoid validating the entire string and instead validate:
+  Partial text    Regular expressions     Presence of the element     Expected format
+  For example: Instead of validating: Welcome User12345, I may validate: Starts with "Welcome" or Contains the username
+  As a lead, I generally avoid hardcoded dynamic values because they create unstable automation.
+  If the value changes due to timestamps, random IDs, order numbers, OTPs, or session identifiers, I isolate the variable portion and validate only
+  the business-relevant part.
+
+Q67.Your scripts pass on Android but fail on iOS. How would you handle it?
+A.The first thing I would do is determine whether it's an automation issue, application issue, or platform behavior difference.
+    My investigation approach would be: Compare screenshots, logs, and execution videos. 
+    Verify locator compatibility. Many times Android uses:  resource-id       Whereas iOS requires:accessibility identifier
+    Check platform-specific UI behavior.For example: Different layouts, Different permissions, Different navigation patterns, Different popup behavior
+    Verify timing and synchronization issues.iOS often performs differently from Android, requiring different waits.
+    Check Appium logs, XCUITest logs, and WDA (WebDriverAgent) logs. If the issue occurs only on iOS, I usually inspect WebDriverAgent communication 
+    as well.
+    My goal is not to immediately modify the script but to identify the exact layer where the failure occurs.
+    Whenever Android passes and iOS fails, I first assume platform-specific differences rather than a framework defect.
+
+Q68.Your scripts fail only on cloud devices but pass locally. How would you handle it?
+A.This usually indicates an environment-related issue. I would investigate systematically.
+    First, I compare: Local execution logs, BrowserStack execution logs, Device logs, Appium logs, Video recordings
+    Then I look for common cloud-specific factors.
+    Network Latency -Cloud devices typically introduce network delays. This may expose synchronization problems that don't appear locally.
+                    for this i need Improve wait strategy and avoid fixed sleeps.
+    Different Device Configuration - Need to Verify OS versions, device models, and application builds.
+    Permissions -Cloud devices may handle: Location, Camera, Notifications, differently.
+                    for this i need to Add autoGrantPermissions, autoAcceptAlerts, or explicit permission handlers.
+    Test Data - Local environment may have stable data.Shared test environments often introduce conflicts.
+                    for this i need to Verify test data isolation.
+    BrowserStack/Appium Configuration - Capabilities may differ.
+                    Ex - autoAcceptAlerts    browserstack.local  Network settings
+    If a test passes locally and consistently fails on cloud devices, I do not immediately classify it as a cloud issue. I compare logs,
+    videos, capabilities, device configuration, network conditions, and timing behavior to identify the exact root cause before applying a fix.

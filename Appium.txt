@@ -1,0 +1,77 @@
+Appium
+It's an open-source tool for automating mobile applications.It's designed to test the user interfaces of native, mobile web, and hybrid applications.
+ The framework is versatile and can run tests on both iOS and Android platforms as well as on Windows.
+
+Key Features of Appium
+Cross-Platform -
+    Native Apps - These are applications written using the iOS, Android or indows SDKs. 
+    Mobile Web Apps - These are mobile applications that can be accessed via mobile browsers.
+    Hybrid Apps - These are web applications wrapped on a native container, allowing them to access native platform features.
+Language Support - Appium supports multiple programming languages including java,js,python,Ruby,C# and more. this flexibility allows developers and testers 
+                   to write tests in the language they are most comfortable with.
+Single API - With appium, single set of APIs can be used for writing tests across different platforms (iOS,Android).This reduces the learning curve and
+                   increases productivity.
+No Recompilation - Unlike some other automation tools, Appium does not require app Recompilation or modification. It uses the standard automation APIs on
+                   each platform, which means the same binary you submit to app store can be used for testing.
+Open source and free - Its actually open source and free which makes it accessible to a wide range of developers and testers.
+
+Architecture of Appium - Appium's Architecture follows the client-server design. Here's how it works -
+    Appium-Server - The core of Appium is a server written in Node.js. It handles HTTP requests and translates them into commands understood by mobile 
+                    device. The server can be started using a command-line interface It's available (CLI) and through a graphical user interface (GUI).
+    Appium Client Libraries - It's available for different programming languages. These  libraries allow you to write tests in your preferred 
+                    languages and communicate with the Appium server using JSON Wire Protocol over HTTP.
+
+    Appium Drivers - Drivers are the components that handle automation for a specific platform.
+                     XCUITest Driver - iOS automation       UIAutomator2 Driver - Android automation        Espresso Driver - Native apps 
+
+Features of Appium -
+No need to Recompile or Modify your app - One of the standout features of Appium is that it doesn't require any changes to the application under test.
+        Unmodified App testing - You can test the exactly same version of your app that you release to the app store. It's crucial because it ensures 
+                            that the tests are performed on the same build that users will interact with, leading to more accurate and reliable test results.
+        Time and Effort Savings - Eliminates the need to create searate test builds, saving time and reducing the complexity of the testing process.
+        Ease of Integration - Simplifies the Integration of Appium into existing development workflows, as no additional steps are required to prepare
+                            the app for testing.
+
+Write test with your favourite dev tools - Appium supports writing tests in different programming languages and integrates seamlessly with popular dev tools.
+        In python, we have strong support for automation libraries like pytest,unittest and behave and also extensive community and library support.
+Advantages of supporting multiple languages - 
+        Flexibility - Teams can choose the language based on their skill set and project requirement
+        Reusability - Existing test scripts and libraries can be reused and reducing duplication of effort 
+        Community Support - Leveraging a wide range of languages means it gives access to resources, libraries and frameworks available for those languages
+
+Appium Inspector - It's used for Android and iOS apps.
+  UiAutomatorViewer - It's a tool provided by Android Studio that lets you inspect elements in your mobile app.
+  Appium Architecture - Appium Client Code => JSON => Appium Server => UIAutomator2 (Android) and XCUITest (iOS)
+    Appium Client Code - It's what is written to automate mobile apps and it can be implemented in various programming languages such as java,js,python etc.
+        we have utilised Eclipse editor for writing the code.
+    Appium Server - The cornerstone of the Appium architecture is the Appium server, built in Node.js, designed to function seamlessly both locally and 
+        cloud environment. Operating on the JSON Wire Protocol, Appium server receives the request from the Appium Client, subsequently invoking the mobile 
+        driver to establish the connections with the corresponding native testing automation frameworks. This enables the execution of client operations on
+        the devices.
+    JSON Wire Protocol - It conceived by the WebDriver developer team, It facilitates the connection between Appium client and server within client-server 
+        architecture. Your code is encapsulated into JSON format by Appium and transmitted to the server, as the server required JSON input.
+    Automation testing frameworks - Appium orchestrates client operations on the testing devices through interaction with native automated testing frameworks.
+        It initiates a connection with bootstras.js a TCP server, through which it issues test comands to the devices.
+
+Introduction to Native App -
+    Platform-specific Development - It's specially developed to run on a particular platform or device (iOS and Android)
+    Dedicated programming language - It's written in a platform specific programming-language such as Swift or Objective-C for iOS or Kotlin for Android
+    Optimized Performance - It's Optimized for Performance on their specific platforms, leveraging device-specific hardware or software features.
+    Access to Native Features - It has direct access to native features like the camera, GPS and notifications, providing a seamless user experience.
+    Independent of Web Technologies - Unlike Web/Hybrid apps, It's never relies on web Technologies like HTML,CSS and Js for their functionality & interface
+Key advantages of Native Apps -
+    Supertit User experience - Its often faster, reliable Performance, leading to smoother interactions and quick response times.
+    Deep Integration - They can access device hardware and APIs, such as camera and location tracking.
+    Performance specific - Tailored to each OS's capabilities and design guidelines
+    Enhanced Security - Utilizes platform-specific security features and encryption for protecting sensitive data
+    Offline functionality - Many native apps supports offline use, allowing access to content without internet
+    Seamless updates - Updates are delivered via app store
+
+
+
+
+
+
+
+
+
